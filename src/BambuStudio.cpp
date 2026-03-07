@@ -701,6 +701,68 @@ static void load_default_gcodes_to_config(DynamicPrintConfig& config, Preset::Ty
     }
 }
 
+static void load_machine_template_gcodes_to_config(const std::string& machine_file, const std::string& machine_name,
+                                                   ForwardCompatibilitySubstitutionRule config_substitution_rule,
+                                                   DynamicPrintConfig& machine_config)
+{
+    if (machine_file.empty() || machine_name.empty())
+        return;
+
+    const boost::filesystem::path machine_path(machine_file);
+    const boost::filesystem::path machine_dir = machine_path.parent_path();
+    if (machine_dir.empty() || !boost::filesystem::exists(machine_dir))
+        return;
+
+    static const std::vector<std::string> template_fields = {
+        "machine_start_gcode",
+        "machine_end_gcode",
+        "change_filament_gcode",
+        "layer_change_gcode",
+        "time_lapse_gcode"
+    };
+
+    for (const std::string& field_name : template_fields) {
+        const boost::filesystem::path template_path = machine_dir / (machine_name + " template " + field_name + ".json");
+        if (!boost::filesystem::exists(template_path))
+            continue;
+
+        DynamicPrintConfig template_config;
+        std::map<std::string, std::string> key_values;
+        std::string reason;
+        try {
+            template_config.load_from_json(template_path.string(), config_substitution_rule, key_values, reason);
+        } catch (std::exception& ex) {
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": failed to load template file %1%: %2%")
+                % template_path.string() % ex.what();
+            continue;
+        }
+
+        if (!reason.empty()) {
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": failed to parse template file %1%: %2%")
+                % template_path.string() % reason;
+            continue;
+        }
+
+        const ConfigOption* src_opt = template_config.option(field_name);
+        if (src_opt == nullptr) {
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": template file %1% missing key %2%")
+                % template_path.string() % field_name;
+            continue;
+        }
+
+        ConfigOption* dst_opt = machine_config.option(field_name, true);
+        if (dst_opt == nullptr) {
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": machine config does not support key %1% in %2%")
+                % field_name % template_path.string();
+            continue;
+        }
+
+        dst_opt->set(src_opt);
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": loaded template gcode %1% from %2%")
+            % field_name % template_path.string();
+    }
+}
+
 static int load_assemble_plate_list(std::string config_file, std::vector<assemble_plate_info_t> &assemble_plate_info_list)
 {
     int ret = 0;
@@ -2093,21 +2155,33 @@ int CLI::run(int argc, char **argv)
         }
     }
 
-    auto load_config_file = [config_substitution_rule](const std::string& file, DynamicPrintConfig& config, std::string& config_type,
-                                std::string& config_name, std::string& filament_id, std::string& config_from) {
-        if (! boost::filesystem::exists(file)) {
-            boost::nowide::cerr << __FUNCTION__<< ": can not find setting file: " << file << std::endl;
+    auto merge_config_values = [](DynamicPrintConfig& base_config, const DynamicPrintConfig& override_config) {
+        for (const t_config_option_key& opt_key : override_config.keys()) {
+            const ConfigOption* src_opt = override_config.option(opt_key);
+            if (src_opt == nullptr)
+                continue;
+            ConfigOption* dst_opt = base_config.option(opt_key, true);
+            if (dst_opt == nullptr)
+                continue;
+            dst_opt->set(src_opt);
+        }
+    };
+
+    auto load_single_config_file = [config_substitution_rule](const std::string& file, DynamicPrintConfig& config, std::string& config_type,
+                                        std::string& config_name, std::string& filament_id, std::string& config_from) {
+        if (!boost::filesystem::exists(file)) {
+            boost::nowide::cerr << __FUNCTION__ << ": can not find setting file: " << file << std::endl;
             return CLI_FILE_NOTFOUND;
         }
         ConfigSubstitutions config_substitutions;
         try {
-            BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< ":load setting file "<< file << ", with rule "<< config_substitution_rule << std::endl;
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":load setting file " << file << ", with rule " << config_substitution_rule << std::endl;
             std::map<std::string, std::string> key_values;
             std::string reason;
 
             config_substitutions = config.load_from_json(file, config_substitution_rule, key_values, reason);
             if (!reason.empty()) {
-                BOOST_LOG_TRIVIAL(error) <<__FUNCTION__<<  ":Can not load config from file "<<file<<"\n";
+                BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ":Can not load config from file " << file << "\n";
                 return CLI_CONFIG_FILE_ERROR;
             }
 
@@ -2116,8 +2190,8 @@ int CLI::run(int argc, char **argv)
             if (from_iter != key_values.end()) {
                 config_from = from_iter->second;
             }
-            if ((config_from != "system")&&(config_from != "User")&&(config_from != "user")) {
-                boost::nowide::cerr <<__FUNCTION__ << boost::format(":file %1%'s from %2% unsupported") % file % config_from;
+            if ((config_from != "system") && (config_from != "User") && (config_from != "user")) {
+                boost::nowide::cerr << __FUNCTION__ << boost::format(":file %1%'s from %2% unsupported") % file % config_from;
                 return CLI_CONFIG_FILE_ERROR;
             }
 
@@ -2125,41 +2199,92 @@ int CLI::run(int argc, char **argv)
             if (type_iter != key_values.end()) {
                 config_type = type_iter->second;
             }
-            if (config_type == "machine") {
-                //config.set("printer_settings_id", config_name, true);
-                //printer_inherits = config.option<ConfigOptionString>("inherits", true)->value;
-            }
-            else if (config_type == "process") {
-                //config.set("print_settings_id", config_name, true);
-                //print_inherits = config.option<ConfigOptionString>("inherits", true)->value;
-            }
-            else if (config_type == "filament") {
+            if (config_type == "filament") {
                 auto filament_id_iter = key_values.find(BBL_JSON_KEY_FILAMENT_ID);
                 if (filament_id_iter != key_values.end())
                     filament_id = filament_id_iter->second;
-            }
-            else {
-                boost::nowide::cerr <<__FUNCTION__ << boost::format(": unknown config type %1% of file %2% in load-settings") % config_type % file;
+            } else if (config_type != "machine" && config_type != "process") {
+                boost::nowide::cerr << __FUNCTION__ << boost::format(": unknown config type %1% of file %2% in load-settings") % config_type % file;
                 return CLI_CONFIG_FILE_ERROR;
             }
-            config.normalize_fdm();
 
-            if (! config_substitutions.empty()) {
+            if (!config_substitutions.empty()) {
                 BOOST_LOG_TRIVIAL(info) << "Found legacy configuration values, substituted when loading " << file << ":\n";
-                for (const ConfigSubstitution &subst : config_substitutions)
+                for (const ConfigSubstitution& subst : config_substitutions)
                     BOOST_LOG_TRIVIAL(info) << "\tkey = \"" << subst.opt_def->opt_key << "\"\t old_value = \"" << subst.old_value << "\tnew_value = \"" << subst.new_value->serialize() << "\"\n";
-            }
-            else {
+            } else {
                 BOOST_LOG_TRIVIAL(info) << "no substitutions performed from file " << file << "\n";
             }
-            //config.erase("inherits");
-            //config.erase("compatible_printers");
-            //BOOST_LOG_TRIVIAL(info) << "got printable_area "<< config.option("printable_area")->serialize() << std::endl;
-        } catch (std::exception &ex) {
-            boost::nowide::cerr << __FUNCTION__<< ":Loading setting file \"" << file << "\" failed: " << ex.what() << std::endl;
+        } catch (std::exception& ex) {
+            boost::nowide::cerr << __FUNCTION__ << ":Loading setting file \"" << file << "\" failed: " << ex.what() << std::endl;
             return CLI_CONFIG_FILE_ERROR;
         }
         return 0;
+    };
+
+    std::function<int(const std::string&, DynamicPrintConfig&, std::string&, std::string&, std::string&, std::string&, std::set<std::string>&)> load_config_file_recursive;
+    load_config_file_recursive = [&](const std::string& file, DynamicPrintConfig& config, std::string& config_type,
+                                     std::string& config_name, std::string& filament_id, std::string& config_from, std::set<std::string>& visiting_files) {
+        int ret = load_single_config_file(file, config, config_type, config_name, filament_id, config_from);
+        if (ret)
+            return ret;
+
+        std::string inherits;
+        if (const auto* inherits_opt = dynamic_cast<const ConfigOptionString*>(config.option("inherits")); inherits_opt != nullptr)
+            inherits = inherits_opt->value;
+
+        if (!inherits.empty()) {
+            boost::filesystem::path parent_file_path = boost::filesystem::path(file).parent_path() / (inherits + ".json");
+            if (!boost::filesystem::exists(parent_file_path)) {
+                std::string profile_dir;
+                if (config_type == "machine")
+                    profile_dir = "machine";
+                else if (config_type == "process")
+                    profile_dir = "process";
+                else if (config_type == "filament")
+                    profile_dir = "filament";
+                if (!profile_dir.empty())
+                    parent_file_path = boost::filesystem::path(resources_dir()) / "profiles" / "BBL" / profile_dir / (inherits + ".json");
+            }
+
+            if (!boost::filesystem::exists(parent_file_path)) {
+                BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(": can not find inherited preset %1% for file %2%") % inherits % file;
+                return CLI_CONFIG_FILE_ERROR;
+            }
+
+            std::string parent_file = parent_file_path.string();
+            if (visiting_files.find(parent_file) != visiting_files.end()) {
+                BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(": cyclic inherits detected while loading %1% via parent %2%") % file % parent_file;
+                return CLI_CONFIG_FILE_ERROR;
+            }
+
+            visiting_files.insert(parent_file);
+            DynamicPrintConfig parent_config;
+            std::string parent_type, parent_name, parent_filament_id, parent_from;
+            ret = load_config_file_recursive(parent_file, parent_config, parent_type, parent_name, parent_filament_id, parent_from, visiting_files);
+            visiting_files.erase(parent_file);
+            if (ret)
+                return ret;
+
+            if (parent_type != config_type) {
+                BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(": inherits type mismatch, child %1% type %2%, parent %3% type %4%")
+                    % file % config_type % parent_file % parent_type;
+                return CLI_CONFIG_FILE_ERROR;
+            }
+
+            merge_config_values(parent_config, config);
+            config = std::move(parent_config);
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": resolved inherits for %1% from parent %2%") % file % parent_file;
+        }
+
+        config.normalize_fdm();
+        return 0;
+    };
+
+    auto load_config_file = [&load_config_file_recursive](const std::string& file, DynamicPrintConfig& config, std::string& config_type,
+                                std::string& config_name, std::string& filament_id, std::string& config_from) {
+        std::set<std::string> visiting_files{file};
+        return load_config_file_recursive(file, config, config_type, config_name, filament_id, config_from, visiting_files);
     };
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< ":before load settings, file count="<< load_configs.size() << std::endl;
     //std::vector<std::string> filament_compatible_printers;
@@ -2210,6 +2335,7 @@ int CLI::run(int argc, char **argv)
                 new_default_process_name = config.option<ConfigOptionString>("default_print_profile")->value;
 
             //printer_inherits = config.option<ConfigOptionString>("inherits", true)->value;
+            load_machine_template_gcodes_to_config(file, new_printer_name, config_substitution_rule, config);
             load_machine_config = std::move(config);
             BOOST_LOG_TRIVIAL(info) << boost::format("loaded machine config %1%, type %2%, name %3%, inherits %4%, printer_model_id %5%")%file %config_name %config_from % new_printer_system_name %printer_model_id;
         }
@@ -2506,6 +2632,7 @@ int CLI::run(int argc, char **argv)
                             }
                         }
 
+                        load_machine_template_gcodes_to_config(file, config_name, config_substitution_rule, config);
                         load_machine_config = std::move(config);
                     }
                 }
@@ -2566,6 +2693,7 @@ int CLI::run(int argc, char **argv)
                         }
                     }
 
+                    load_machine_template_gcodes_to_config(system_printer_path, config_name, config_substitution_rule, config);
                     load_machine_config = std::move(config);
                 }
             }
@@ -3200,16 +3328,35 @@ int CLI::run(int argc, char **argv)
         }
     }
     else {
-        if (!machine_switch && !current_nozzle_volume_type.empty())
-            new_nozzle_volume_type = current_nozzle_volume_type;
-        new_nozzle_volume_type.resize(new_extruder_count, nvtStandard);
-        if ((new_extruder_count > 1) || different_extruder) {
-            BOOST_LOG_TRIVIAL(error) << boost::format("%1%: nozzle_volume_type not found, when different_extruder or multiple extruder, new_printer_name %2%, extruder_count %3%")%__LINE__ %new_printer_name %new_extruder_count;
-            //record_exit_reson(outfile_dir, CLI_INVALID_PARAMS, 0, cli_errors[CLI_INVALID_PARAMS], sliced_info);
-            //flush_and_exit(CLI_INVALID_PARAMS);
+        auto opt_nozzle_volume_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(m_print_config.option("nozzle_volume_type"));
+        auto opt_default_nozzle_volume_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(m_print_config.option("default_nozzle_volume_type"));
+        if (opt_nozzle_volume_type && !opt_nozzle_volume_type->values.empty()) {
+            int nozzle_volume_type_size = opt_nozzle_volume_type->values.size();
+            new_nozzle_volume_type.resize(nozzle_volume_type_size, nvtStandard);
+            for (int i = 0; i < nozzle_volume_type_size; i++)
+                new_nozzle_volume_type[i] = static_cast<NozzleVolumeType>(opt_nozzle_volume_type->values[i]);
         }
-        else
-            BOOST_LOG_TRIVIAL(info) << boost::format("%1%: nozzle_volume_type not found, use standard by default, new_printer_name %2% extruder_count %3%")%__LINE__ %new_printer_name %new_extruder_count;
+        else if (opt_default_nozzle_volume_type && !opt_default_nozzle_volume_type->values.empty()) {
+            int nozzle_volume_type_size = opt_default_nozzle_volume_type->values.size();
+            new_nozzle_volume_type.resize(nozzle_volume_type_size, nvtStandard);
+            for (int i = 0; i < nozzle_volume_type_size; i++)
+                new_nozzle_volume_type[i] = static_cast<NozzleVolumeType>(opt_default_nozzle_volume_type->values[i]);
+        }
+        else if (!machine_switch && !current_nozzle_volume_type.empty())
+            new_nozzle_volume_type = current_nozzle_volume_type;
+
+        if (new_nozzle_volume_type.empty()) {
+            new_nozzle_volume_type.resize(new_extruder_count, nvtStandard);
+            if ((new_extruder_count > 1) || different_extruder) {
+                BOOST_LOG_TRIVIAL(error) << boost::format("%1%: nozzle_volume_type not found, when different_extruder or multiple extruder, new_printer_name %2%, extruder_count %3%")%__LINE__ %new_printer_name %new_extruder_count;
+                //record_exit_reson(outfile_dir, CLI_INVALID_PARAMS, 0, cli_errors[CLI_INVALID_PARAMS], sliced_info);
+                //flush_and_exit(CLI_INVALID_PARAMS);
+            }
+            else
+                BOOST_LOG_TRIVIAL(info) << boost::format("%1%: nozzle_volume_type not found, use standard by default, new_printer_name %2% extruder_count %3%")%__LINE__ %new_printer_name %new_extruder_count;
+        } else {
+            new_nozzle_volume_type.resize(new_extruder_count, nvtStandard);
+        }
     }
     new_extruder_variants.resize(new_extruder_count, "");
     const ConfigOptionEnumsGeneric *opt_extruder_type = dynamic_cast<const ConfigOptionEnumsGeneric *>(m_print_config.option("extruder_type"));
@@ -5873,7 +6020,13 @@ int CLI::run(int argc, char **argv)
     else
         colors.push_back("#FFFFFFFF");
     std::vector<std::array<float, 4>> colors_out(colors.size());
-    auto init_opengl_and_colors = [&p_opengl_mgr, &colors_out, &glvolume_collection, &shader, &filament_color](Model &model, std::vector<std::string>& f_colors) -> bool {
+    auto init_opengl_and_colors = [&p_opengl_mgr, &colors_out, &glvolume_collection, &shader, &filament_color, start_gui](Model &model, std::vector<std::string>& f_colors) -> bool {
+#ifdef __WXMAC__
+        if (!start_gui) {
+            BOOST_LOG_TRIVIAL(warning) << "Skip OpenGL initialization in macOS CLI mode.";
+            return false;
+        }
+#endif
         unsigned char rgb_color[4] = {};
         for (const std::string& color : f_colors) {
             Slic3r::GUI::BitmapCache::parse_color4(color, rgb_color);

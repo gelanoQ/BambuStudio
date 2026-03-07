@@ -431,15 +431,16 @@ void PartPlate::calc_height_limit() {
 
 int PartPlate::get_right_icon_offset_bed(int i)
 {
-    if (&wxGetApp() && wxGetApp().plater()) {
-        auto offset = wxGetApp().plater()->get_right_icon_offset_bed(i);
-        if (i > 0 && offset == 0) {
-            return 0;
+    if (wxTheApp != nullptr) {
+        if (auto* gui_app = dynamic_cast<GUI_App*>(wxTheApp); gui_app != nullptr && gui_app->plater() != nullptr) {
+            auto offset = gui_app->plater()->get_right_icon_offset_bed(i);
+            if (i > 0 && offset == 0) {
+                return 0;
+            }
+            return offset == 0 ? PARTPLATE_ICON_GAP_LEFT : offset;
         }
-        return offset == 0 ? PARTPLATE_ICON_GAP_LEFT : offset;
-    } else {
-        return PARTPLATE_ICON_GAP_LEFT;
     }
+    return PARTPLATE_ICON_GAP_LEFT;
 }
 
 void PartPlate::calc_vertex_for_plate_name(GLTexture &texture, GLModel &gl_model)
@@ -3723,9 +3724,11 @@ void PartPlateList::generate_print_polygon(ExPolygon &print_polygon)
         }
     };
     bool use_rect_grid = false;
-    if (&wxGetApp() && wxGetApp().plater()) {
-        auto pm       = wxGetApp().plater()->get_curr_printer_model();
-        use_rect_grid = (pm && pm->use_rect_grid == "true") ? true : false;
+    if (wxTheApp != nullptr) {
+        if (auto* gui_app = dynamic_cast<GUI_App*>(wxTheApp); gui_app != nullptr && gui_app->plater() != nullptr) {
+            auto pm       = gui_app->plater()->get_curr_printer_model();
+            use_rect_grid = (pm && pm->use_rect_grid == "true");
+        }
     }
     int points_count = 8;
     if (m_shape.size() == 4 && !use_rect_grid) {
