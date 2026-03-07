@@ -973,7 +973,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.emplace_back(L("Smooth PEI Plate / High Temp Plate"));
     def->enum_labels.emplace_back(L("Textured PEI Plate"));
     def->enum_labels.emplace_back(L("Bambu Cool Plate SuperTack"));
-    def->set_default_value(new ConfigOptionEnum<BedType>(btPC));
+    def->set_default_value(new ConfigOptionEnum<BedType>(btPTE));
 
     // BBS
     def             = this->add("first_layer_print_sequence", coInts);
@@ -7992,6 +7992,10 @@ std::vector<int> DynamicPrintConfig::update_values_to_printer_extruders(DynamicP
                 case coStrings:
                 {
                     ConfigOptionStrings * opt = this->option<ConfigOptionStrings>(key);
+                    if (opt == nullptr || opt->values.empty()) {
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: skip empty option %2%") % __LINE__ % key;
+                        break;
+                    }
                     std::vector<std::string> new_values;
 
                     new_values.resize(variant_count * stride);
@@ -8006,6 +8010,10 @@ std::vector<int> DynamicPrintConfig::update_values_to_printer_extruders(DynamicP
                 case coInts:
                 {
                     ConfigOptionInts * opt = this->option<ConfigOptionInts>(key);
+                    if (opt == nullptr || opt->values.empty()) {
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: skip empty option %2%") % __LINE__ % key;
+                        break;
+                    }
                     std::vector<int> new_values;
 
                     new_values.resize(variant_count * stride);
@@ -8020,6 +8028,10 @@ std::vector<int> DynamicPrintConfig::update_values_to_printer_extruders(DynamicP
                 case coFloats:
                 {
                     ConfigOptionFloats * opt = this->option<ConfigOptionFloats>(key);
+                    if (opt == nullptr || opt->values.empty()) {
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: skip empty option %2%") % __LINE__ % key;
+                        break;
+                    }
                     std::vector<double> new_values;
 
                     new_values.resize(variant_count * stride);
@@ -8034,6 +8046,10 @@ std::vector<int> DynamicPrintConfig::update_values_to_printer_extruders(DynamicP
                 case coPercents:
                 {
                     ConfigOptionPercents * opt = this->option<ConfigOptionPercents>(key);
+                    if (opt == nullptr || opt->values.empty()) {
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: skip empty option %2%") % __LINE__ % key;
+                        break;
+                    }
                     std::vector<double> new_values;
 
                     new_values.resize(variant_count * stride);
@@ -8048,6 +8064,10 @@ std::vector<int> DynamicPrintConfig::update_values_to_printer_extruders(DynamicP
                 case coFloatsOrPercents:
                 {
                     ConfigOptionFloatsOrPercents * opt = this->option<ConfigOptionFloatsOrPercents>(key);
+                    if (opt == nullptr || opt->values.empty()) {
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: skip empty option %2%") % __LINE__ % key;
+                        break;
+                    }
                     std::vector<FloatOrPercent> new_values;
 
                     new_values.resize(variant_count * stride);
@@ -8062,6 +8082,10 @@ std::vector<int> DynamicPrintConfig::update_values_to_printer_extruders(DynamicP
                 case coBools:
                 {
                     ConfigOptionBools * opt = this->option<ConfigOptionBools>(key);
+                    if (opt == nullptr || opt->values.empty()) {
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: skip empty option %2%") % __LINE__ % key;
+                        break;
+                    }
                     std::vector<unsigned char> new_values;
 
                     new_values.resize(variant_count * stride);
@@ -8076,6 +8100,10 @@ std::vector<int> DynamicPrintConfig::update_values_to_printer_extruders(DynamicP
                 case coEnums:
                 {
                     ConfigOptionEnumsGeneric * opt = this->option<ConfigOptionEnumsGeneric>(key);
+                    if (opt == nullptr || opt->values.empty()) {
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: skip empty option %2%") % __LINE__ % key;
+                        break;
+                    }
                     std::vector<int> new_values;
 
                     new_values.resize(variant_count * stride);
@@ -8107,13 +8135,26 @@ void DynamicPrintConfig::update_values_to_printer_extruders_for_multiple_filamen
     //if (extruder_nozzle_volume_count > 1)
     {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: different nozzle volume processing")%__LINE__;
-        std::vector<int> filament_maps =  printer_config.option<ConfigOptionInts>("filament_map")->values;
+        auto opt_filament_maps = printer_config.option<ConfigOptionInts>("filament_map");
+        if (opt_filament_maps == nullptr || opt_filament_maps->values.empty()) {
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: filament_map is missing or empty, skip remapping") % __LINE__;
+            return;
+        }
+        std::vector<int> filament_maps = opt_filament_maps->values;
         size_t filament_count = filament_maps.size();
         //apply process settings
         //auto opt_nozzle_diameters = this->option<ConfigOptionFloats>("nozzle_diameter");
         //int extruder_count = opt_nozzle_diameters->size();
         auto opt_extruder_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(printer_config.option("extruder_type"));
         auto opt_nozzle_volume_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(printer_config.option("nozzle_volume_type"));
+        const bool has_extruder_type = (opt_extruder_type != nullptr) && !opt_extruder_type->values.empty();
+        const bool has_nozzle_volume_type = (opt_nozzle_volume_type != nullptr) && !opt_nozzle_volume_type->values.empty();
+        if (!has_extruder_type) {
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: extruder_type is missing or empty, fallback to Direct Drive") % __LINE__;
+        }
+        if (!has_nozzle_volume_type) {
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: nozzle_volume_type is missing or empty, fallback to Standard") % __LINE__;
+        }
 
         auto opt_filament_volume_maps = dynamic_cast<const ConfigOptionInts*>(printer_config.option("filament_volume_map"));
         std::vector<int> filament_volume_maps;
@@ -8126,11 +8167,53 @@ void DynamicPrintConfig::update_values_to_printer_extruders_for_multiple_filamen
 
         for (int f_index = 0; f_index < filament_count; f_index++)
         {
-            ExtruderType extruder_type = (ExtruderType)(opt_extruder_type->get_at(filament_maps[f_index] - 1));
-            NozzleVolumeType nozzle_volume_type = (NozzleVolumeType)(opt_nozzle_volume_type->get_at(filament_maps[f_index] - 1));
+            int extruder_idx = filament_maps[f_index] - 1;
+            if (extruder_idx < 0) {
+                BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: invalid filament_map value %2%, fallback to extruder 1") % __LINE__ % filament_maps[f_index];
+                extruder_idx = 0;
+            }
 
-            if ((extruder_nozzle_volume_count > extruder_count)&&(!filament_volume_maps.empty())) {
-                nozzle_volume_type = (NozzleVolumeType)(filament_volume_maps[f_index]);
+            ExtruderType extruder_type = etDirectDrive;
+            if (has_extruder_type) {
+                if ((extruder_idx >= 0) && (static_cast<size_t>(extruder_idx) < opt_extruder_type->values.size())) {
+                    int raw_extruder_type = opt_extruder_type->get_at(static_cast<size_t>(extruder_idx));
+                    if ((raw_extruder_type < etDirectDrive) || (raw_extruder_type > etMaxExtruderType)) {
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: invalid extruder_type %2%, fallback to Direct Drive") % __LINE__ % raw_extruder_type;
+                    } else {
+                        extruder_type = static_cast<ExtruderType>(raw_extruder_type);
+                    }
+                } else {
+                    BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: extruder_type index %2% out of range %3%, fallback to Direct Drive")
+                        % __LINE__ % extruder_idx % opt_extruder_type->values.size();
+                }
+            }
+
+            NozzleVolumeType nozzle_volume_type = nvtStandard;
+            if (has_nozzle_volume_type) {
+                if ((extruder_idx >= 0) && (static_cast<size_t>(extruder_idx) < opt_nozzle_volume_type->values.size())) {
+                    int raw_nozzle_volume_type = opt_nozzle_volume_type->get_at(static_cast<size_t>(extruder_idx));
+                    if ((raw_nozzle_volume_type < nvtStandard) || (raw_nozzle_volume_type > nvtMaxNozzleVolumeType)) {
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: invalid nozzle_volume_type %2%, fallback to Standard") % __LINE__ % raw_nozzle_volume_type;
+                    } else {
+                        nozzle_volume_type = static_cast<NozzleVolumeType>(raw_nozzle_volume_type);
+                    }
+                } else {
+                    BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: nozzle_volume_type index %2% out of range %3%, fallback to Standard")
+                        % __LINE__ % extruder_idx % opt_nozzle_volume_type->values.size();
+                }
+            }
+
+            if ((extruder_nozzle_volume_count > extruder_count) && (f_index < static_cast<int>(filament_volume_maps.size()))) {
+                int raw_nozzle_volume_type = filament_volume_maps[f_index];
+                if ((raw_nozzle_volume_type < nvtStandard) || (raw_nozzle_volume_type > nvtMaxNozzleVolumeType)) {
+                    BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: invalid filament_volume_map[%2%]=%3%, fallback to Standard")
+                        % __LINE__ % f_index % raw_nozzle_volume_type;
+                } else {
+                    nozzle_volume_type = static_cast<NozzleVolumeType>(raw_nozzle_volume_type);
+                }
+            } else if ((extruder_nozzle_volume_count > extruder_count) && filament_volume_maps.empty()) {
+                BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: filament_volume_map missing/empty while extruder_nozzle_volume_count=%2%, extruder_count=%3%")
+                    % __LINE__ % extruder_nozzle_volume_count % extruder_count;
             }
 
             //variant index
@@ -8168,12 +8251,22 @@ void DynamicPrintConfig::update_values_to_printer_extruders_for_multiple_filamen
                 case coStrings:
                 {
                     ConfigOptionStrings * opt = this->option<ConfigOptionStrings>(key);
+                    if (opt == nullptr || opt->values.empty()) {
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: skip empty option %2%") % __LINE__ % key;
+                        break;
+                    }
                     std::vector<std::string> new_values;
 
                     new_values.resize(filament_count);
                     for (int f_index = 0; f_index < filament_count; f_index++)
                     {
-                        new_values[f_index] = opt->get_at(variant_index[f_index]);
+                        int idx = variant_index[f_index];
+                        if (idx < 0 || idx >= static_cast<int>(opt->values.size())) {
+                            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: invalid variant index %2% for %3%, fallback to 0")
+                                % __LINE__ % idx % key;
+                            idx = 0;
+                        }
+                        new_values[f_index] = opt->get_at(static_cast<size_t>(idx));
                     }
                     opt->values = new_values;
                     break;
@@ -8181,12 +8274,22 @@ void DynamicPrintConfig::update_values_to_printer_extruders_for_multiple_filamen
                 case coInts:
                 {
                     ConfigOptionInts * opt = this->option<ConfigOptionInts>(key);
+                    if (opt == nullptr || opt->values.empty()) {
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: skip empty option %2%") % __LINE__ % key;
+                        break;
+                    }
                     std::vector<int> new_values;
 
                     new_values.resize(filament_count);
                     for (int f_index = 0; f_index < filament_count; f_index++)
                     {
-                        new_values[f_index] = opt->get_at(variant_index[f_index]);
+                        int idx = variant_index[f_index];
+                        if (idx < 0 || idx >= static_cast<int>(opt->values.size())) {
+                            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: invalid variant index %2% for %3%, fallback to 0")
+                                % __LINE__ % idx % key;
+                            idx = 0;
+                        }
+                        new_values[f_index] = opt->get_at(static_cast<size_t>(idx));
                     }
                     opt->values = new_values;
                     break;
@@ -8194,12 +8297,22 @@ void DynamicPrintConfig::update_values_to_printer_extruders_for_multiple_filamen
                 case coFloats:
                 {
                     ConfigOptionFloats * opt = this->option<ConfigOptionFloats>(key);
+                    if (opt == nullptr || opt->values.empty()) {
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: skip empty option %2%") % __LINE__ % key;
+                        break;
+                    }
                     std::vector<double> new_values;
 
                     new_values.resize(filament_count);
                     for (int f_index = 0; f_index < filament_count; f_index++)
                     {
-                        new_values[f_index] = opt->get_at(variant_index[f_index]);
+                        int idx = variant_index[f_index];
+                        if (idx < 0 || idx >= static_cast<int>(opt->values.size())) {
+                            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: invalid variant index %2% for %3%, fallback to 0")
+                                % __LINE__ % idx % key;
+                            idx = 0;
+                        }
+                        new_values[f_index] = opt->get_at(static_cast<size_t>(idx));
                     }
                     opt->values = new_values;
                     break;
@@ -8207,12 +8320,22 @@ void DynamicPrintConfig::update_values_to_printer_extruders_for_multiple_filamen
                 case coPercents:
                 {
                     ConfigOptionPercents * opt = this->option<ConfigOptionPercents>(key);
+                    if (opt == nullptr || opt->values.empty()) {
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: skip empty option %2%") % __LINE__ % key;
+                        break;
+                    }
                     std::vector<double> new_values;
 
                     new_values.resize(filament_count);
                     for (int f_index = 0; f_index < filament_count; f_index++)
                     {
-                        new_values[f_index] = opt->get_at(variant_index[f_index]);
+                        int idx = variant_index[f_index];
+                        if (idx < 0 || idx >= static_cast<int>(opt->values.size())) {
+                            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: invalid variant index %2% for %3%, fallback to 0")
+                                % __LINE__ % idx % key;
+                            idx = 0;
+                        }
+                        new_values[f_index] = opt->get_at(static_cast<size_t>(idx));
                     }
                     opt->values = new_values;
                     break;
@@ -8220,12 +8343,22 @@ void DynamicPrintConfig::update_values_to_printer_extruders_for_multiple_filamen
                 case coFloatsOrPercents:
                 {
                     ConfigOptionFloatsOrPercents * opt = this->option<ConfigOptionFloatsOrPercents>(key);
+                    if (opt == nullptr || opt->values.empty()) {
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: skip empty option %2%") % __LINE__ % key;
+                        break;
+                    }
                     std::vector<FloatOrPercent> new_values;
 
                     new_values.resize(filament_count);
                     for (int f_index = 0; f_index < filament_count; f_index++)
                     {
-                        new_values[f_index] = opt->get_at(variant_index[f_index]);
+                        int idx = variant_index[f_index];
+                        if (idx < 0 || idx >= static_cast<int>(opt->values.size())) {
+                            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: invalid variant index %2% for %3%, fallback to 0")
+                                % __LINE__ % idx % key;
+                            idx = 0;
+                        }
+                        new_values[f_index] = opt->get_at(static_cast<size_t>(idx));
                     }
                     opt->values = new_values;
                     break;
@@ -8233,12 +8366,22 @@ void DynamicPrintConfig::update_values_to_printer_extruders_for_multiple_filamen
                 case coBools:
                 {
                     ConfigOptionBools * opt = this->option<ConfigOptionBools>(key);
+                    if (opt == nullptr || opt->values.empty()) {
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: skip empty option %2%") % __LINE__ % key;
+                        break;
+                    }
                     std::vector<unsigned char> new_values;
 
                     new_values.resize(filament_count);
                     for (int f_index = 0; f_index < filament_count; f_index++)
                     {
-                        new_values[f_index] = opt->get_at(variant_index[f_index]);
+                        int idx = variant_index[f_index];
+                        if (idx < 0 || idx >= static_cast<int>(opt->values.size())) {
+                            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: invalid variant index %2% for %3%, fallback to 0")
+                                % __LINE__ % idx % key;
+                            idx = 0;
+                        }
+                        new_values[f_index] = opt->get_at(static_cast<size_t>(idx));
                     }
                     opt->values = new_values;
                     break;
@@ -8246,12 +8389,22 @@ void DynamicPrintConfig::update_values_to_printer_extruders_for_multiple_filamen
                 case coEnums:
                 {
                     ConfigOptionEnumsGeneric * opt = this->option<ConfigOptionEnumsGeneric>(key);
+                    if (opt == nullptr || opt->values.empty()) {
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: skip empty option %2%") % __LINE__ % key;
+                        break;
+                    }
                     std::vector<int> new_values;
 
                     new_values.resize(filament_count);
                     for (int f_index = 0; f_index < filament_count; f_index++)
                     {
-                        new_values[f_index] = opt->get_at(variant_index[f_index]);
+                        int idx = variant_index[f_index];
+                        if (idx < 0 || idx >= static_cast<int>(opt->values.size())) {
+                            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: invalid variant index %2% for %3%, fallback to 0")
+                                % __LINE__ % idx % key;
+                            idx = 0;
+                        }
+                        new_values[f_index] = opt->get_at(static_cast<size_t>(idx));
                     }
                     opt->values = new_values;
                     break;
