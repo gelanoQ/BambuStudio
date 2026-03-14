@@ -24,5 +24,6 @@ install_*
 build_*/
 SVG
 Dockerfile
+Dockerfile.cli
 DockerBuild.sh
 DockerRun.sh
